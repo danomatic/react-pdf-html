@@ -38,6 +38,11 @@ type ContentBucket = {
   content: HtmlContent;
 };
 
+// Nested inline elements share the whitespace state of their text run.
+type InlineContext = {
+  trimStart: boolean;
+};
+
 const convertEntities = (input: string) => {
   const entities = [
     ['amp', '&'],
@@ -95,11 +100,13 @@ const isCustomElement = (element?: HtmlElement | string): boolean => {
  * @param elements Elements to place in buckets of block and non-block content
  * @param collapse
  * @param parentTag
+ * @param trimStart Trim leading whitespace unless continuing a word or phrase
  */
 export const bucketElements = (
   elements: HtmlContent,
   collapse: boolean,
-  parentTag?: Tag | string
+  parentTag?: Tag | string,
+  trimStart = true
 ): ContentBucket[] => {
   let bucket: ContentBucket;
   let hasBlock: boolean;
@@ -117,7 +124,8 @@ export const bucketElements = (
           }
         } else {
           const isBucketCustomElement = isCustomElement(bucket?.content[0]);
-          if (!isBucketCustomElement && (hasBlock || hasBlock === undefined)) {
+          const atStart = hasBlock === undefined && trimStart;
+          if (!isBucketCustomElement && (hasBlock || atStart)) {
             element = ltrim(element);
           }
           const next = elements[index + 1];
@@ -206,9 +214,18 @@ export const collapseWhitespace = (string: any): string =>
 export const renderBucketElement = (
   element: HtmlElement | string,
   options: HtmlRenderOptions,
-  index: number
+  index: number,
+  inline?: InlineContext
 ): RenderedContent => {
   if (typeof element === 'string') {
+    if (options.collapse && inline) {
+      if (inline.trimStart) {
+        element = ltrim(element);
+      }
+      if (element) {
+        inline.trimStart = /\s$/.test(element);
+      }
+    }
     return renderElement(
       options.collapse ? collapseWhitespace(element) : element,
       options.stylesheets,
@@ -217,6 +234,9 @@ export const renderBucketElement = (
       index
     );
   }
+  if (inline && element.tag === 'br') {
+    inline.trimStart = true;
+  }
   return renderElement(
     element,
     options.stylesheets,
@@ -224,7 +244,8 @@ export const renderBucketElement = (
     renderElements(
       element.content,
       element.tag === 'pre' ? { ...options, collapse: false } : options,
-      element
+      element,
+      inline
     ),
     index
   );
@@ -262,15 +283,26 @@ const isSvgText = (content: HtmlElement | undefined): boolean => {
 export const renderElements = (
   elements: HtmlContent,
   options: HtmlRenderOptions,
-  parent?: HtmlElement
+  parent?: HtmlElement,
+  inline?: InlineContext
 ): RenderedContent | RenderedContent[] => {
-  const buckets = bucketElements(elements, options.collapse, parent?.tag);
+  const buckets = bucketElements(
+    elements,
+    options.collapse,
+    parent?.tag,
+    inline?.trimStart
+  );
   const parentIsText =
     (parent && !isAnchor(parent) && !hasBlockContent(parent)) ||
     isSvgText(parent);
 
   const renderedBuckets: (RenderedContent[] | RenderedContent)[] = buckets.map(
     (bucket, bucketIndex) => {
+      // bucketElements already handled a leading string, including the
+      // exception for whitespace next to a custom element.
+      const context = bucket.hasBlock
+        ? undefined
+        : inline ?? { trimStart: typeof bucket.content[0] !== 'string' };
       const wrapWithText =
         !bucket.hasBlock &&
         !parentIsText &&
@@ -279,12 +311,17 @@ export const renderElements = (
 
       // Avoid extra array
       if (bucket.content.length === 1 && !wrapWithText) {
-        return renderBucketElement(bucket.content[0], options, bucketIndex);
+        return renderBucketElement(
+          bucket.content[0],
+          options,
+          bucketIndex,
+          context
+        );
       }
 
       let rendered: RenderedContent | RenderedContent[] = bucket.content.map(
         (element, index) => {
-          return renderBucketElement(element, options, index);
+          return renderBucketElement(element, options, index, context);
         }
       );
 

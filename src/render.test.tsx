@@ -542,6 +542,46 @@ describe('render', () => {
     expect(rootTextElement.type).toBe('TEXT');
     expect(rootTextElement.props.children.length).toBe(3);
     expect(rootTextElement.props.children[1]).toBe(' ');
+    expect(rootTextElement.props.children[2].props.children).toBe('world');
+  });
+
+  it.each([
+    ['<strong>hello</strong><span> world</span>', 'hello world'],
+    ['hello<span><i>  world</i></span>', 'hello world'],
+    ['hello<span> </span>world', 'hello world'],
+    ['hello<span> </span><span> </span>world', 'hello world'],
+    ['<strong>hello </strong><span> world</span>', 'hello world'],
+    ['<span> hello</span><i>world</i>', 'helloworld'],
+    ['<i></i> hello<span> world</span>', 'hello world'],
+    ['hello<span> world </span> again', 'hello world again'],
+  ])(
+    'Should collapse whitespace across inline elements in %s',
+    (html, expected) => {
+      const text = (child: React.ReactElement | string): string =>
+        typeof child === 'string'
+          ? child
+          : React.Children.map(child.props.children, text).join('');
+
+      expect(text(renderHtml(`<p>${html}</p>`))).toBe(expected);
+    }
+  );
+
+  it('Should trim leading whitespace after a line break or block', () => {
+    const view = renderHtml(
+      '<p>one<br><span> two</span><span style="display:block"> three</span><i> four</i></p>'
+    );
+    const [first, block, last] = view.props.children.props.children;
+    expect(first.props.children[2].props.children).toBe('two');
+    expect(block.props.children.props.children).toBe('three');
+    expect(last.props.children).toBe('four');
+  });
+
+  it('Should preserve inline whitespace when collapse is disabled', () => {
+    const view = renderHtml('<p>hello<span>  world</span></p>', {
+      collapse: false,
+    });
+    const span = view.props.children.props.children.props.children[1];
+    expect(span.props.children.join('')).toBe('  world');
   });
 
   it('Should render a PDF with an svg without errors', async () => {
